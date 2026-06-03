@@ -7,10 +7,20 @@ const mockGetInfo = vi.fn();
 const mockDestroy = vi.fn();
 const mockConstructor = vi.fn();
 const mockLoggerDebug = vi.fn();
+const mockDOMMatrixConstructor = vi.fn();
+
+vi.mock('@thednp/dommatrix', () => ({
+	default: class MockDOMMatrix {
+		constructor(...args: unknown[]) {
+			mockDOMMatrixConstructor(...args);
+		}
+	},
+}));
 
 vi.mock('pdf-parse', () => ({
 	__esModule: true,
 	PDFParse: vi.fn(function (options: unknown) {
+		expect(globalThis.DOMMatrix).toBeDefined();
 		mockConstructor(options);
 		return {
 			getText: mockGetText,
@@ -32,12 +42,29 @@ function makeBlob(content = 'fake-pdf-bytes'): Blob {
 }
 
 describe('N8nPdfLoader', () => {
+	const originalDOMMatrix = globalThis.DOMMatrix;
+
 	beforeEach(() => {
 		mockGetText.mockReset();
 		mockGetInfo.mockReset().mockResolvedValue({ info: undefined, metadata: undefined });
 		mockDestroy.mockReset().mockResolvedValue(undefined);
 		mockConstructor.mockReset();
 		mockLoggerDebug.mockReset();
+		mockDOMMatrixConstructor.mockReset();
+
+		if (originalDOMMatrix) {
+			globalThis.DOMMatrix = originalDOMMatrix;
+		} else {
+			Reflect.deleteProperty(globalThis, 'DOMMatrix');
+		}
+	});
+
+	afterAll(() => {
+		if (originalDOMMatrix) {
+			globalThis.DOMMatrix = originalDOMMatrix;
+		} else {
+			Reflect.deleteProperty(globalThis, 'DOMMatrix');
+		}
 	});
 
 	it('produces one Document per page with loc.pageNumber and pdf.totalPages when splitPages is true', async () => {
@@ -148,6 +175,36 @@ describe('N8nPdfLoader', () => {
 		const [arg] = mockConstructor.mock.calls[0];
 		expect(arg.data).toBeInstanceOf(Uint8Array);
 		expect(Buffer.from(arg.data).toString('utf-8')).toBe('hello');
+	});
+
+	it('polyfills DOMMatrix before loading pdf-parse', async () => {
+		Reflect.deleteProperty(globalThis, 'DOMMatrix');
+		mockGetText.mockResolvedValue({
+			pages: [{ num: 1, text: 'ok' }],
+			text: 'ok',
+			total: 1,
+		});
+
+		const loader = new N8nPdfLoader(makeBlob());
+		await loader.load();
+
+		expect(globalThis.DOMMatrix).toBeDefined();
+		expect(mockConstructor).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not replace an existing DOMMatrix implementation', async () => {
+		const existingDOMMatrix = class ExistingDOMMatrix {};
+		globalThis.DOMMatrix = existingDOMMatrix as unknown as typeof globalThis.DOMMatrix;
+		mockGetText.mockResolvedValue({
+			pages: [{ num: 1, text: 'ok' }],
+			text: 'ok',
+			total: 1,
+		});
+
+		const loader = new N8nPdfLoader(makeBlob());
+		await loader.load();
+
+		expect(globalThis.DOMMatrix).toBe(existingDOMMatrix);
 	});
 
 	it('calls destroy() exactly once when extraction succeeds', async () => {

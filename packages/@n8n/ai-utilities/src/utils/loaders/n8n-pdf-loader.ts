@@ -7,6 +7,13 @@ export interface N8nPdfLoaderOptions {
 	splitPages?: boolean;
 }
 
+async function ensurePdfJsDomMatrix() {
+	if (typeof globalThis.DOMMatrix === 'undefined') {
+		const { default: DOMMatrix } = await import('@thednp/dommatrix');
+		globalThis.DOMMatrix = DOMMatrix as unknown as typeof globalThis.DOMMatrix;
+	}
+}
+
 /**
  * PDF document loader backed by `pdf-parse` v2.
  *
@@ -25,6 +32,8 @@ export class N8nPdfLoader extends BufferLoader {
 	}
 
 	protected async parse(raw: Buffer, metadata: Record<string, unknown>): Promise<Document[]> {
+		await ensurePdfJsDomMatrix();
+
 		const { PDFParse } = await import('pdf-parse');
 
 		// Buffer extends Uint8Array; PDFParse accepts it directly.
